@@ -1,9 +1,13 @@
+import sqlite3
 import sys
+import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
 
+from cryptography.fernet import Fernet
 from sqlalchemy import select
+from sqlalchemy.engine import URL
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -23,6 +27,7 @@ from services.orders import (
     statistics,
 )
 from services.pricing import price_list_text
+from services.gist_backup import GistJsonBackup, create_sqlite_snapshot
 
 
 class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -191,6 +196,44 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(item, text)
         self.assertIn("Бонусы при каждой покупке", text)
         self.assertIn('href="https://t.me/anklesy"', text)
+
+    async def test_gist_backup_json_encrypts_and_restores_database_bytes(self):
+        key = Fernet.generate_key().decode("ascii")
+        backup = GistJsonBackup("gist-id", "token-for-test", key)
+        document = backup._encode_snapshot(b"database snapshot")
+        self.assertNotIn("database snapshot", document)
+        self.assertEqual(backup._decode_snapshot(document), b"database snapshot")
+
+    async def test_gist_restore_recreates_sqlite_database(self):
+        key = Fernet.generate_key().decode("ascii")
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "source.sqlite"
+            connection = sqlite3.connect(source_path)
+            connection.execute("CREATE TABLE requests (id INTEGER, body TEXT)")
+            connection.execute("INSERT INTO requests VALUES (1, 'saved')")
+            connection.commit()
+            connection.close()
+            snapshot = create_sqlite_snapshot(source_path)
+
+            class StubGistBackup(GistJsonBackup):
+                async def _download(self):
+                    return self._encode_snapshot(snapshot)
+
+            backup = StubGistBackup("gist-id", "test-token", key)
+            target_path = Path(directory) / "restored.sqlite"
+            database_url = str(
+                URL.create(
+                    drivername="sqlite+aiosqlite",
+                    database=str(target_path),
+                )
+            )
+            self.assertTrue(await backup.restore(database_url))
+            connection = sqlite3.connect(target_path)
+            try:
+                row = connection.execute("SELECT id, body FROM requests").fetchone()
+            finally:
+                connection.close()
+            self.assertEqual(row, (1, "saved"))
 
     async def test_pending_order_shows_explicit_accept_and_reject_actions(self):
         async with self.factory() as session:
