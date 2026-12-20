@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 import sys
 import tempfile
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import Settings
 from database import build_session_factory, initialize_database
+from main import _backup_loop
 from models import Admin, Order, OrderHistory, User
 from keyboards import order_actions, order_contact_keyboard
 from handlers.user import _username
@@ -37,6 +39,23 @@ from services.pricing import (
     price_list_text,
 )
 from services.gist_backup import GistJsonBackup, create_sqlite_snapshot
+
+
+class BackupStartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_backup_loop_saves_immediately_on_startup(self):
+        first_save_started = asyncio.Event()
+
+        class StubBackup:
+            async def save(self, database_url):
+                first_save_started.set()
+
+        task = asyncio.create_task(_backup_loop(StubBackup(), "sqlite:///unused"))
+        try:
+            await asyncio.wait_for(first_save_started.wait(), timeout=1)
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
 
 
 class OrderServiceTests(unittest.IsolatedAsyncioTestCase):

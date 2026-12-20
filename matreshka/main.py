@@ -38,11 +38,11 @@ async def seed_bootstrap_admins(session_factory, settings: Settings) -> None:
 
 async def _backup_loop(backup: GistJsonBackup, database_url: str) -> None:
     while True:
-        await asyncio.sleep(300)
         try:
             await backup.save(database_url)
         except Exception:
             logger.exception("Scheduled GitHub Gist backup failed")
+        await asyncio.sleep(300)
 
 
 async def _run_webhook(
@@ -138,7 +138,6 @@ async def run() -> None:
         await initialize_database(session_factory, settings)
         await seed_bootstrap_admins(session_factory, settings)
         if backup:
-            await backup.save(settings.database_url)
             backup_task = asyncio.create_task(
                 _backup_loop(backup, settings.database_url)
             )
