@@ -26,7 +26,7 @@ from services.orders import (
     parse_positive_decimal,
     upsert_user,
 )
-from services.pricing import price_list_text
+from services.pricing import price_list_text, purchase_price_for_amount
 from states import PurchaseRequest, SaleRequest
 
 logger = logging.getLogger(__name__)
@@ -122,6 +122,8 @@ async def request_amount(message: Message, state: FSMContext) -> None:
         await state.set_state(SaleRequest.price)
         await message.answer("Укажите желаемую стоимость в рублях.")
         return
+    price = purchase_price_for_amount(amount)
+    await state.update_data(price=str(price) if price is not None else "")
     await _request_contact_or_comment(message, state, "BUY")
 
 
@@ -183,7 +185,7 @@ async def request_comment(
             comment=comment,
             created_by=message.from_user.id,
         )
-        text = f"🆕 <b>Новая заявка {order.public_id}</b>\n\n{order_text(order, include_client=True)}"
+        text = f"🆕 <b>Новая заявка {order.public_id}</b>\n\n{order_text(order)}"
         await notify_admins(message.bot, session, settings, text)
     await state.clear()
     await message.answer(

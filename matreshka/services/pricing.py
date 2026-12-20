@@ -1,5 +1,20 @@
 import re
+from decimal import Decimal
 from html import escape
+
+
+PURCHASE_PRICES = {
+    Decimal("3000000"): Decimal("275"),
+    Decimal("5000000"): Decimal("450"),
+    Decimal("10000000"): Decimal("750"),
+    Decimal("15000000"): Decimal("1300"),
+    Decimal("50000000"): Decimal("3999"),
+    Decimal("100000000"): Decimal("6999"),
+}
+
+
+def purchase_price_for_amount(amount: Decimal) -> Decimal | None:
+    return PURCHASE_PRICES.get(amount)
 
 
 def price_list_text(contact_username: str = "anklesy") -> str:

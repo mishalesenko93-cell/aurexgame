@@ -26,7 +26,7 @@ from services.orders import (
     parse_server_number,
     statistics,
 )
-from services.pricing import price_list_text
+from services.pricing import price_list_text, purchase_price_for_amount
 from services.gist_backup import GistJsonBackup, create_sqlite_snapshot
 
 
@@ -197,6 +197,17 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Бонусы при каждой покупке", text)
         self.assertIn('href="https://t.me/anklesy"', text)
 
+    def test_purchase_price_uses_exact_listed_tiers_only(self):
+        self.assertEqual(
+            purchase_price_for_amount(Decimal("3000000")),
+            Decimal("275"),
+        )
+        self.assertEqual(
+            purchase_price_for_amount(Decimal("100000000")),
+            Decimal("6999"),
+        )
+        self.assertIsNone(purchase_price_for_amount(Decimal("2500000")))
+
     async def test_gist_backup_json_encrypts_and_restores_database_bytes(self):
         key = Fernet.generate_key().decode("ascii")
         backup = GistJsonBackup("gist-id", "token-for-test", key)
@@ -259,8 +270,9 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"a:reject:{order.id}", callbacks)
         self.assertNotIn(f"a:complete:{order.id}", callbacks)
         details = order_text(order)
-        self.assertIn("Количество: 2 500 000", details)
-        self.assertNotIn("2 500 000.00", details)
+        self.assertIn("Сервер: 05", details)
+        self.assertIn("Количество: 2 500 000.00", details)
+        self.assertIn("Стоимость: Уточняется по прайс-листу", details)
 
 
 if __name__ == "__main__":

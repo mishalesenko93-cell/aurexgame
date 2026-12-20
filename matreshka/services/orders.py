@@ -271,12 +271,17 @@ async def get_order_by_public_id(session: AsyncSession, public_id: str) -> Order
 def order_text(order: Order, *, include_client: bool = False) -> str:
     kind = KINDS.get(order.kind, order.kind)
     status = STATUSES.get(order.status, order.status)
-    amount = _format_decimal(order.amount)
-    price = f"{_format_decimal(order.price)} ₽" if order.price is not None else "—"
+    amount = _format_decimal(order.amount, fixed=True)
+    price = (
+        f"{_format_decimal(order.price)} ₽"
+        if order.price is not None
+        else "Уточняется по прайс-листу"
+    )
+    server = order.game_server.zfill(2) if order.game_server.isdigit() else order.game_server
     lines = [
         f"<b>{escape(order.public_id)}</b> · {kind}",
         f"Статус: {status}",
-        f"Сервер: {escape(order.game_server)}",
+        f"Сервер: {escape(server)}",
         f"Количество: {amount}",
         f"Стоимость: {price}",
     ]
@@ -289,8 +294,10 @@ def order_text(order: Order, *, include_client: bool = False) -> str:
     return "\n".join(lines)
 
 
-def _format_decimal(value: Decimal) -> str:
-    formatted = f"{value:,.2f}".rstrip("0").rstrip(".")
+def _format_decimal(value: Decimal, *, fixed: bool = False) -> str:
+    formatted = f"{value:,.2f}"
+    if not fixed:
+        formatted = formatted.rstrip("0").rstrip(".")
     return formatted.replace(",", " ")
 
 
