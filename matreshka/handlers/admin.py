@@ -591,7 +591,7 @@ async def create_order_amount(
         return
     await state.update_data(amount=str(amount))
     await state.set_state(AdminOrderCreation.price)
-    await message.answer("Введите стоимость в рублях.")
+    await message.answer("Введите стоимость: в звёздах для BUY или в рублях для SELL.")
 
 
 @router.message(AdminOrderCreation.price)

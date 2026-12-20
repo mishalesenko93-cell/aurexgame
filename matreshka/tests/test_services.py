@@ -152,18 +152,36 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                 client_id=210,
                 game_server="Server 1",
                 amount=Decimal("10"),
-                price=Decimal("123.45"),
+                price=Decimal("150"),
                 telegram_username="one",
                 comment="",
                 created_by=100,
             )
             await change_order_status(session, order, "in_progress", 100, require_proof=False)
             await change_order_status(session, order, "completed", 100, require_proof=False)
+            sell_order = await create_order(
+                session,
+                kind="SELL",
+                client_id=210,
+                game_server="Server 1",
+                amount=Decimal("10"),
+                price=Decimal("123.45"),
+                telegram_username="one",
+                comment="",
+                created_by=100,
+            )
+            await change_order_status(
+                session, sell_order, "in_progress", 100, require_proof=False
+            )
+            await change_order_status(
+                session, sell_order, "completed", 100, require_proof=False
+            )
             result = await statistics(session)
-            self.assertEqual(result["orders"], 1)
-            self.assertEqual(result["completed"], 1)
+            self.assertEqual(result["orders"], 2)
+            self.assertEqual(result["completed"], 2)
             self.assertEqual(result["turnover"], Decimal("123.45"))
             self.assertEqual(result["buys"], 1)
+            self.assertEqual(result["sells"], 1)
 
     async def test_numeric_input_validation(self):
         self.assertEqual(parse_positive_decimal("1 250", "Количество"), Decimal("1250.00"))
@@ -196,17 +214,33 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(item, text)
         self.assertIn("Бонусы при каждой покупке", text)
         self.assertIn('href="https://t.me/anklesy"', text)
+        self.assertIn('href="https://t.me/matreshka_virti_bot"', text)
 
-    def test_purchase_price_uses_exact_listed_tiers_only(self):
+    def test_purchase_price_uses_stars_and_custom_amounts_need_a_quote(self):
         self.assertEqual(
-            purchase_price_for_amount(Decimal("3000000")),
-            Decimal("275"),
+            purchase_price_for_amount(Decimal("2000000")),
+            Decimal("150"),
         )
         self.assertEqual(
             purchase_price_for_amount(Decimal("100000000")),
-            Decimal("6999"),
+            Decimal("6000"),
         )
         self.assertIsNone(purchase_price_for_amount(Decimal("2500000")))
+
+    async def test_buy_order_displays_the_star_price(self):
+        async with self.factory() as session:
+            order = await create_order(
+                session,
+                kind="BUY",
+                client_id=221,
+                game_server="5",
+                amount=Decimal("2000000"),
+                price=purchase_price_for_amount(Decimal("2000000")),
+                telegram_username="buyer",
+                comment="",
+                created_by=100,
+            )
+        self.assertIn("Стоимость: 150 звёзд", order_text(order))
 
     async def test_gist_backup_json_encrypts_and_restores_database_bytes(self):
         key = Fernet.generate_key().decode("ascii")

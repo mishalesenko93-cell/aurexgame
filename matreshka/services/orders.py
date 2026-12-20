@@ -273,7 +273,7 @@ def order_text(order: Order, *, include_client: bool = False) -> str:
     status = STATUSES.get(order.status, order.status)
     amount = _format_decimal(order.amount, fixed=True)
     price = (
-        f"{_format_decimal(order.price)} ₽"
+        f"{_format_decimal(order.price)} {'звёзд' if order.kind == 'BUY' else '₽'}"
         if order.price is not None
         else "Уточняется по прайс-листу"
     )
@@ -318,7 +318,9 @@ async def statistics(session: AsyncSession) -> dict[str, int | Decimal]:
     ) or 0
     turnover = await session.scalar(
         select(func.coalesce(func.sum(Order.price), 0)).where(
-            Order.status == "completed", Order.price.is_not(None)
+            Order.status == "completed",
+            Order.kind == "SELL",
+            Order.price.is_not(None),
         )
     ) or Decimal("0")
     return {

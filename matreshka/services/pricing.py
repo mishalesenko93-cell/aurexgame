@@ -3,18 +3,20 @@ from decimal import Decimal
 from html import escape
 
 
-PURCHASE_PRICES = {
-    Decimal("3000000"): Decimal("275"),
-    Decimal("5000000"): Decimal("450"),
-    Decimal("10000000"): Decimal("750"),
-    Decimal("15000000"): Decimal("1300"),
-    Decimal("50000000"): Decimal("3999"),
-    Decimal("100000000"): Decimal("6999"),
+PURCHASE_STAR_PRICES = {
+    Decimal("1000000"): Decimal("100"),
+    Decimal("2000000"): Decimal("150"),
+    Decimal("3000000"): Decimal("250"),
+    Decimal("5000000"): Decimal("400"),
+    Decimal("10000000"): Decimal("700"),
+    Decimal("15000000"): Decimal("1000"),
+    Decimal("50000000"): Decimal("3000"),
+    Decimal("100000000"): Decimal("6000"),
 }
 
 
 def purchase_price_for_amount(amount: Decimal) -> Decimal | None:
-    return PURCHASE_PRICES.get(amount)
+    return PURCHASE_STAR_PRICES.get(amount)
 
 
 def price_list_text(contact_username: str = "anklesy") -> str:
@@ -41,5 +43,7 @@ def price_list_text(contact_username: str = "anklesy") -> str:
         "100КК — 12 000 ₽ / 10 000 звёзд\n\n"
         "Для любой другой суммы цену и количество звёзд уточняйте у администрации.\n"
         "⚡️ Бонусы при каждой покупке!\n\n"
-        f"📩 Покупка и продажа: <a href=\"https://t.me/{username}\">@{username}</a>"
+        "📩 Покупка и продажа: "
+        f"<a href=\"https://t.me/{username}\">@{username}</a> "
+        '<a href="https://t.me/matreshka_virti_bot">@matreshka_virti_bot</a>'
     )
