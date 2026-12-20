@@ -4,18 +4,22 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 from cryptography.fernet import Fernet
-from sqlalchemy import select
+from aiogram.enums import ParseMode
+from sqlalchemy import select, text
 from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import Settings
 from database import build_session_factory, initialize_database
 from models import Admin, Order, OrderHistory, User
-from keyboards import order_actions
+from keyboards import order_actions, order_contact_keyboard
 from handlers.user import _username
+from services.notifications import broadcast_to_users, notify_admins
 from services.orders import (
     attach_proof,
     change_order_status,
@@ -26,7 +30,12 @@ from services.orders import (
     parse_server_number,
     statistics,
 )
-from services.pricing import price_list_text, purchase_price_for_amount
+from services.pricing import (
+    MINIMUM_ORDER_AMOUNT,
+    calculate_order_prices,
+    format_price,
+    price_list_text,
+)
 from services.gist_backup import GistJsonBackup, create_sqlite_snapshot
 
 
@@ -58,7 +67,7 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                         kind="BUY",
                         client_id=200,
                         game_server="Server 1",
-                        amount=Decimal("250000"),
+                        amount=Decimal("1000000"),
                         price=None,
                         telegram_username="client",
                         comment="test",
@@ -80,7 +89,7 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                 kind="SELL",
                 client_id=201,
                 game_server="Server 2",
-                amount=Decimal("1000"),
+                amount=Decimal("1000000"),
                 price=Decimal("500"),
                 telegram_username="seller",
                 comment="",
@@ -110,7 +119,7 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                 kind="BUY",
                 client_id=202,
                 game_server="Server 3",
-                amount=Decimal("50"),
+                amount=Decimal("1000000"),
                 price=Decimal("25"),
                 telegram_username="buyer",
                 comment="",
@@ -151,7 +160,7 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                 kind="BUY",
                 client_id=210,
                 game_server="Server 1",
-                amount=Decimal("10"),
+                amount=Decimal("1000000"),
                 price=Decimal("150"),
                 telegram_username="one",
                 comment="",
@@ -164,7 +173,7 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                 kind="SELL",
                 client_id=210,
                 game_server="Server 1",
-                amount=Decimal("10"),
+                amount=Decimal("1000000"),
                 price=Decimal("123.45"),
                 telegram_username="one",
                 comment="",
@@ -179,7 +188,7 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
             result = await statistics(session)
             self.assertEqual(result["orders"], 2)
             self.assertEqual(result["completed"], 2)
-            self.assertEqual(result["turnover"], Decimal("123.45"))
+            self.assertEqual(result["turnover"], Decimal("273.45"))
             self.assertEqual(result["buys"], 1)
             self.assertEqual(result["sells"], 1)
 
@@ -216,18 +225,25 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('href="https://t.me/anklesy"', text)
         self.assertIn('href="https://t.me/matreshka_virti_bot"', text)
 
-    def test_purchase_price_uses_stars_and_custom_amounts_need_a_quote(self):
+    def test_order_prices_interpolate_ruble_and_star_tiers(self):
         self.assertEqual(
-            purchase_price_for_amount(Decimal("2000000")),
-            Decimal("150"),
+            calculate_order_prices("BUY", Decimal("2000000")),
+            (Decimal("183"), Decimal("150")),
         )
         self.assertEqual(
-            purchase_price_for_amount(Decimal("100000000")),
-            Decimal("6000"),
+            calculate_order_prices("BUY", Decimal("30000000")),
+            (Decimal("2457"), Decimal("1857")),
         )
-        self.assertIsNone(purchase_price_for_amount(Decimal("2500000")))
+        self.assertEqual(
+            calculate_order_prices("SELL", Decimal("10000000")),
+            (Decimal("2200"), Decimal("1500")),
+        )
+        with self.assertRaisesRegex(ValueError, "1.000.000"):
+            calculate_order_prices("BUY", Decimal("999999"))
+        self.assertEqual(format_price(Decimal("30000")), "30.000")
 
     async def test_buy_order_displays_the_star_price(self):
+        ruble_price, star_price = calculate_order_prices("BUY", Decimal("2000000"))
         async with self.factory() as session:
             order = await create_order(
                 session,
@@ -235,12 +251,105 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                 client_id=221,
                 game_server="5",
                 amount=Decimal("2000000"),
-                price=purchase_price_for_amount(Decimal("2000000")),
+                price=ruble_price,
                 telegram_username="buyer",
                 comment="",
                 created_by=100,
+                star_price=star_price,
             )
-        self.assertIn("Стоимость: 150 звёзд", order_text(order))
+        details = order_text(order)
+        self.assertIn("Количество:</b> 2.000.000", details)
+        self.assertIn("Стоимость:</b> 183 ₽ · 150 ⭐️", details)
+
+    async def test_create_order_rejects_amounts_below_minimum(self):
+        async with self.factory() as session:
+            with self.assertRaisesRegex(ValueError, "1.000.000"):
+                await create_order(
+                    session,
+                    kind="BUY",
+                    client_id=222,
+                    game_server="5",
+                    amount=MINIMUM_ORDER_AMOUNT - Decimal("1"),
+                    price=Decimal("1"),
+                    telegram_username="buyer",
+                    comment="",
+                    created_by=100,
+                )
+
+    def test_order_contact_keyboard_links_to_manager(self):
+        markup = order_contact_keyboard(self.settings)
+        button = markup.inline_keyboard[0][0]
+        self.assertEqual(button.text, "✉️ Оформить заказ")
+        self.assertEqual(button.url, "https://t.me/anklesy")
+
+    async def test_broadcast_supports_a_photo_attachment(self):
+        session = self.factory()
+        async with session as current:
+            current.add(User(telegram_id=230, username="one", full_name="One"))
+            await current.commit()
+            bot = AsyncMock()
+            sent, failed = await broadcast_to_users(
+                bot,
+                current,
+                "Новость",
+                photo_file_id="telegram-photo-id",
+            )
+        self.assertEqual((sent, failed), (1, 0))
+        bot.send_photo.assert_awaited_once_with(
+            230,
+            "telegram-photo-id",
+            caption="Новость",
+            parse_mode=None,
+        )
+
+    async def test_admin_order_notification_parses_html_formatting(self):
+        async with self.factory() as session:
+            bot = AsyncMock()
+            await notify_admins(bot, session, self.settings, "<b>Заявка</b>")
+        bot.send_message.assert_awaited_once_with(
+            100,
+            "<b>Заявка</b>",
+            parse_mode=ParseMode.HTML,
+        )
+
+    async def test_initialize_database_migrates_existing_orders_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database_url = str(
+                URL.create(
+                    drivername="sqlite+aiosqlite",
+                    database=str(Path(directory) / "legacy.sqlite"),
+                )
+            )
+            engine = create_async_engine(database_url)
+            factory = async_sessionmaker(engine, expire_on_commit=False)
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text(
+                        "CREATE TABLE orders ("
+                        "id INTEGER PRIMARY KEY, public_id VARCHAR(32), kind VARCHAR(8), "
+                        "client_id BIGINT, game_server VARCHAR(80), amount NUMERIC(20,2), "
+                        "price NUMERIC(20,2), telegram_username VARCHAR(64), comment TEXT, "
+                        "status VARCHAR(32), created_by BIGINT, created_at DATETIME, "
+                        "updated_at DATETIME, completed_by BIGINT, completed_at DATETIME, "
+                        "proof_file_id VARCHAR(256))"
+                    )
+                )
+            legacy_settings = Settings(
+                bot_token="test-token",
+                owner_id=100,
+                channel_url="",
+                admin_ids=frozenset(),
+                admin_username="",
+                database_url=database_url,
+                require_proof_default=True,
+                log_level="INFO",
+            )
+            await initialize_database(factory, legacy_settings)
+            async with engine.connect() as connection:
+                columns = await connection.exec_driver_sql("PRAGMA table_info(orders)")
+                column_names = {row[1] for row in columns}
+            await engine.dispose()
+        self.assertIn("star_price", column_names)
 
     async def test_gist_backup_json_encrypts_and_restores_database_bytes(self):
         key = Fernet.generate_key().decode("ascii")
@@ -290,7 +399,7 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                 amount=Decimal("2500000"),
                 price=None,
                 telegram_username="buyer_user",
-                comment="",
+                comment="<b>/B</b>",
                 created_by=100,
             )
         markup = order_actions(order, require_proof=True)
@@ -304,9 +413,10 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"a:reject:{order.id}", callbacks)
         self.assertNotIn(f"a:complete:{order.id}", callbacks)
         details = order_text(order)
-        self.assertIn("Сервер: 05", details)
-        self.assertIn("Количество: 2 500 000.00", details)
-        self.assertIn("Стоимость: Уточняется по прайс-листу", details)
+        self.assertIn("Сервер:</b> 5", details)
+        self.assertIn("Количество:</b> 2.500.000", details)
+        self.assertIn("Стоимость:</b> Не рассчитана", details)
+        self.assertIn("Комментарий:</b> &lt;b&gt;/B&lt;/b&gt;", details)
 
 
 if __name__ == "__main__":

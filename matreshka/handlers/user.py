@@ -16,6 +16,7 @@ from keyboards import (
     MY_ORDERS_TEXT,
     PRICE_LIST_TEXT,
     SELL_TEXT,
+    order_contact_keyboard,
     user_orders_keyboard,
 )
 from models import Order
@@ -26,7 +27,7 @@ from services.orders import (
     parse_positive_decimal,
     upsert_user,
 )
-from services.pricing import price_list_text, purchase_price_for_amount
+from services.pricing import MINIMUM_ORDER_AMOUNT, calculate_order_prices, price_list_text
 from states import PurchaseRequest, SaleRequest
 
 logger = logging.getLogger(__name__)
@@ -104,7 +105,7 @@ async def request_server(message: Message, state: FSMContext) -> None:
     else:
         await state.set_state(SaleRequest.amount)
     await message.answer(
-        "Укажите количество игровой валюты, например 250000 или 2.500.000."
+        "Укажите количество от 1.000.000 виртов, например 2.000.000."
     )
 
 
@@ -113,29 +114,16 @@ async def request_server(message: Message, state: FSMContext) -> None:
 async def request_amount(message: Message, state: FSMContext) -> None:
     try:
         amount = parse_positive_decimal(message.text or "", "Количество")
+        if amount < MINIMUM_ORDER_AMOUNT:
+            raise ValueError("Минимальная сумма заказа — 1.000.000 виртов.")
     except ValueError as exc:
         await message.answer(str(exc))
         return
     await state.update_data(amount=str(amount))
     data = await state.get_data()
-    if data["kind"] == "SELL":
-        await state.set_state(SaleRequest.price)
-        await message.answer("Укажите желаемую стоимость в рублях.")
-        return
-    price = purchase_price_for_amount(amount)
-    await state.update_data(price=str(price) if price is not None else "")
-    await _request_contact_or_comment(message, state, "BUY")
-
-
-@router.message(SaleRequest.price)
-async def request_price(message: Message, state: FSMContext) -> None:
-    try:
-        price = parse_positive_decimal(message.text or "", "Стоимость")
-    except ValueError as exc:
-        await message.answer(str(exc))
-        return
-    await state.update_data(price=str(price))
-    await _request_contact_or_comment(message, state, "SELL")
+    ruble_price, star_price = calculate_order_prices(data["kind"], amount)
+    await state.update_data(price=str(ruble_price), star_price=str(star_price))
+    await _request_contact_or_comment(message, state, data["kind"])
 
 
 @router.message(PurchaseRequest.username)
@@ -180,17 +168,20 @@ async def request_comment(
             client_id=message.from_user.id,
             game_server=data["game_server"],
             amount=parse_positive_decimal(data["amount"], "Количество"),
-            price=parse_positive_decimal(data["price"], "Стоимость") if data.get("price") else None,
+            price=parse_positive_decimal(data["price"], "Стоимость"),
             telegram_username=data.get("telegram_username", ""),
             comment=comment,
             created_by=message.from_user.id,
+            star_price=parse_positive_decimal(data["star_price"], "Стоимость в звёздах"),
         )
-        text = f"🆕 <b>Новая заявка {order.public_id}</b>\n\n{order_text(order)}"
+        text = f"🆕 <b>Новая заявка</b>\n\n{order_text(order)}"
         await notify_admins(message.bot, session, settings, text)
     await state.clear()
     await message.answer(
-        f"✅ Заявка <b>{order.public_id}</b> отправлена администрации.\n"
-        "Это ещё не подтверждённый заказ. Администратор свяжется с вами для уточнения деталей."
+        "✅ <b>Заявка отправлена администрации</b>\n\n"
+        f"{order_text(order)}\n\n"
+        "Чтобы согласовать детали, напишите менеджеру.",
+        reply_markup=order_contact_keyboard(settings),
     )
 
 

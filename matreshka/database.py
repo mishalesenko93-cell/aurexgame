@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
+from sqlalchemy import inspect
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.engine import make_url
 
@@ -25,6 +27,7 @@ async def initialize_database(session_factory: async_sessionmaker[AsyncSession],
     bind = session_factory.kw["bind"]
     async with bind.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+        await connection.run_sync(_add_star_price_column)
     async with session_factory() as session:
         proof_setting = await session.get(Setting, "require_proof")
         if proof_setting is None:
@@ -35,6 +38,12 @@ async def initialize_database(session_factory: async_sessionmaker[AsyncSession],
                 )
             )
             await session.commit()
+
+
+def _add_star_price_column(connection: Connection) -> None:
+    columns = {column["name"] for column in inspect(connection).get_columns("orders")}
+    if "star_price" not in columns:
+        connection.exec_driver_sql("ALTER TABLE orders ADD COLUMN star_price NUMERIC(20, 2)")
 
 
 @asynccontextmanager

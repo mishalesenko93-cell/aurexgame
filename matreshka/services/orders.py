@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Admin, Order, OrderHistory, Setting, User, utcnow
+from services.pricing import MINIMUM_ORDER_AMOUNT
 
 STATUSES = {
     "pending": "🟡 Ожидает выполнения",
@@ -160,9 +161,12 @@ async def create_order(
     telegram_username: str,
     comment: str,
     created_by: int,
+    star_price: Decimal | None = None,
 ) -> Order:
     if kind not in KINDS:
         raise ValueError("Неизвестный тип заказа")
+    if amount < MINIMUM_ORDER_AMOUNT:
+        raise ValueError("Минимальная сумма заказа — 1.000.000 виртов.")
     client = await session.get(User, client_id)
     if client is None:
         client = User(telegram_id=client_id, username=None, full_name="")
@@ -182,6 +186,7 @@ async def create_order(
         game_server=game_server[:80],
         amount=amount,
         price=price,
+        star_price=star_price,
         telegram_username=telegram_username[:64].lstrip("@"),
         comment=comment[:2000],
         status="pending",
@@ -271,34 +276,36 @@ async def get_order_by_public_id(session: AsyncSession, public_id: str) -> Order
 def order_text(order: Order, *, include_client: bool = False) -> str:
     kind = KINDS.get(order.kind, order.kind)
     status = STATUSES.get(order.status, order.status)
-    amount = _format_decimal(order.amount, fixed=True)
-    price = (
-        f"{_format_decimal(order.price)} {'звёзд' if order.kind == 'BUY' else '₽'}"
-        if order.price is not None
-        else "Уточняется по прайс-листу"
-    )
-    server = order.game_server.zfill(2) if order.game_server.isdigit() else order.game_server
+    amount = _format_decimal(order.amount)
+    prices = []
+    if order.price is not None:
+        prices.append(f"{_format_decimal(order.price)} ₽")
+    if order.star_price is not None:
+        prices.append(f"{_format_decimal(order.star_price)} ⭐️")
+    price = " · ".join(prices) if prices else "Не рассчитана"
     lines = [
-        f"<b>{escape(order.public_id)}</b> · {kind}",
-        f"Статус: {status}",
-        f"Сервер: {escape(server)}",
-        f"Количество: {amount}",
-        f"Стоимость: {price}",
+        f"🧾 <b>Заявка {escape(order.public_id)}</b>",
+        f"{kind}",
+        f"{status}",
+        f"🎮 <b>Сервер:</b> {escape(order.game_server)}",
+        f"📦 <b>Количество:</b> {amount}",
+        f"💳 <b>Стоимость:</b> {price}",
     ]
     if order.telegram_username:
-        lines.append(f"Telegram: @{escape(order.telegram_username)}")
+        lines.append(f"👤 <b>Telegram:</b> @{escape(order.telegram_username)}")
     if include_client:
-        lines.append(f"Telegram ID: <code>{order.client_id}</code>")
+        lines.append(f"🆔 <b>Telegram ID:</b> <code>{order.client_id}</code>")
     if order.comment:
-        lines.append(f"Комментарий: {escape(order.comment)}")
+        lines.append(f"💬 <b>Комментарий:</b> {escape(order.comment)}")
     return "\n".join(lines)
 
 
-def _format_decimal(value: Decimal, *, fixed: bool = False) -> str:
+def _format_decimal(value: Decimal) -> str:
     formatted = f"{value:,.2f}"
-    if not fixed:
-        formatted = formatted.rstrip("0").rstrip(".")
-    return formatted.replace(",", " ")
+    formatted = formatted.rstrip("0").rstrip(".")
+    integer_part, _, fractional_part = formatted.partition(".")
+    integer_part = integer_part.replace(",", ".")
+    return f"{integer_part},{fractional_part}" if fractional_part else integer_part
 
 
 async def statistics(session: AsyncSession) -> dict[str, int | Decimal]:
@@ -318,9 +325,7 @@ async def statistics(session: AsyncSession) -> dict[str, int | Decimal]:
     ) or 0
     turnover = await session.scalar(
         select(func.coalesce(func.sum(Order.price), 0)).where(
-            Order.status == "completed",
-            Order.kind == "SELL",
-            Order.price.is_not(None),
+            Order.status == "completed", Order.price.is_not(None)
         )
     ) or Decimal("0")
     return {

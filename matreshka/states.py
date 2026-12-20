@@ -11,7 +11,6 @@ class PurchaseRequest(StatesGroup):
 class SaleRequest(StatesGroup):
     server = State()
     amount = State()
-    price = State()
     username = State()
     comment = State()
 
@@ -20,7 +19,6 @@ class AdminOrderCreation(StatesGroup):
     client_id = State()
     server = State()
     amount = State()
-    price = State()
     comment = State()
 
 

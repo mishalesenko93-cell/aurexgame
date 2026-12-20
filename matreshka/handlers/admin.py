@@ -42,6 +42,7 @@ from services.orders import (
     set_setting,
     statistics,
 )
+from services.pricing import MINIMUM_ORDER_AMOUNT, calculate_order_prices, format_price
 from states import AdminAdd, AdminOrderCreation, AdminProof, AdminReject, Broadcast
 
 logger = logging.getLogger(__name__)
@@ -589,30 +590,19 @@ async def create_order_amount(
     except ValueError as exc:
         await message.answer(str(exc))
         return
+    if amount < MINIMUM_ORDER_AMOUNT:
+        await message.answer("Минимальная сумма заказа — 1.000.000 виртов.")
+        return
     await state.update_data(amount=str(amount))
-    await state.set_state(AdminOrderCreation.price)
-    await message.answer("Введите стоимость: в звёздах для BUY или в рублях для SELL.")
-
-
-@router.message(AdminOrderCreation.price)
-async def create_order_price(
-    message: Message,
-    state: FSMContext,
-    session_factory: async_sessionmaker,
-    settings: Settings,
-) -> None:
-    if not await _admin_allowed(message.from_user.id, session_factory, settings):
-        await state.clear()
-        await message.answer("⛔ Доступ только для администрации.")
-        return
-    try:
-        price = parse_positive_decimal(message.text or "", "Стоимость")
-    except ValueError as exc:
-        await message.answer(str(exc))
-        return
-    await state.update_data(price=str(price))
+    data = await state.get_data()
+    ruble_price, star_price = calculate_order_prices(data["kind"], amount)
+    await state.update_data(price=str(ruble_price), star_price=str(star_price))
     await state.set_state(AdminOrderCreation.comment)
-    await message.answer("Введите комментарий или «нет».")
+    await message.answer(
+        "Стоимость рассчитана автоматически: "
+        f"{format_price(ruble_price)} ₽ / {format_price(star_price)} звёзд.\n"
+        "Введите комментарий или «нет»."
+    )
 
 
 @router.message(AdminOrderCreation.comment)
@@ -641,6 +631,7 @@ async def create_order_comment(
             game_server=data["game_server"],
             amount=parse_positive_decimal(data["amount"], "Количество"),
             price=parse_positive_decimal(data["price"], "Стоимость"),
+            star_price=parse_positive_decimal(data["star_price"], "Стоимость в звёздах"),
             telegram_username="",
             comment=comment,
             created_by=message.from_user.id,
@@ -847,7 +838,9 @@ async def broadcast_start(
     await state.clear()
     await state.set_state(Broadcast.message)
     await callback.answer()
-    await callback.message.answer("Отправьте текст рассылки пользователям.\n/cancel — отмена.")
+    await callback.message.answer(
+        "Отправьте текст или фотографию с подписью для рассылки.\n/cancel — отмена."
+    )
 
 
 @router.message(Broadcast.message)
@@ -860,15 +853,34 @@ async def broadcast_preview(
         await state.clear()
         await message.answer("⛔ Рассылка доступна только владельцу.")
         return
-    text = (message.text or "").strip()
-    if not text or len(text) > 4000:
-        await message.answer("Введите текст до 4000 символов.")
+    text = (message.text or message.caption or "").strip()
+    photo_file_id = message.photo[-1].file_id if message.photo else None
+    if not text and not photo_file_id:
+        await message.answer("Пришлите текст или фотографию с подписью.")
         return
-    await state.update_data(broadcast_text=text)
-    await message.answer(
-        f"<b>Предпросмотр рассылки</b>\n\n{escape(text)}\n\nОтправить всем пользователям?",
-        reply_markup=confirm_broadcast(),
-    )
+    if photo_file_id and len(text) > 900:
+        await message.answer("Подпись к фото должна быть не длиннее 900 символов.")
+        return
+    if not photo_file_id and len(text) > 4000:
+        await message.answer("Текст рассылки должен быть не длиннее 4000 символов.")
+        return
+    await state.update_data(broadcast_text=text, broadcast_photo_id=photo_file_id)
+    if photo_file_id:
+        caption = (
+            f"👁 <b>Предпросмотр рассылки</b>\n\n{escape(text)}"
+            if text
+            else "👁 <b>Предпросмотр рассылки</b>"
+        )
+        await message.answer_photo(
+            photo_file_id,
+            caption=caption,
+            reply_markup=confirm_broadcast(),
+        )
+    else:
+        await message.answer(
+            f"<b>Предпросмотр рассылки</b>\n\n{escape(text)}\n\nОтправить всем пользователям?",
+            reply_markup=confirm_broadcast(),
+        )
 
 
 @router.callback_query(F.data == "a:broadcast:cancel")
@@ -897,11 +909,17 @@ async def broadcast_send(
         return
     data = await state.get_data()
     text = data.get("broadcast_text")
-    if not text:
+    photo_file_id = data.get("broadcast_photo_id")
+    if not text and not photo_file_id:
         await callback.answer("Сообщение для рассылки не найдено", show_alert=True)
         return
     await state.clear()
     await callback.answer("Рассылка запущена")
     async with session_factory() as session:
-        sent, failed = await broadcast_to_users(callback.bot, session, text)
+        sent, failed = await broadcast_to_users(
+            callback.bot,
+            session,
+            text or "",
+            photo_file_id=photo_file_id,
+        )
     await callback.message.answer(f"Рассылка завершена. Доставлено: {sent}; не доставлено: {failed}.")

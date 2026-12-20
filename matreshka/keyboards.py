@@ -1,3 +1,5 @@
+import re
+
 from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder, ReplyKeyboardBuilder
 
@@ -29,6 +31,15 @@ def channel_keyboard(settings: Settings) -> InlineKeyboardMarkup | None:
         return None
     builder = InlineKeyboardBuilder()
     builder.button(text="📢 Наш Telegram-канал", url=settings.channel_url)
+    return builder.as_markup()
+
+
+def order_contact_keyboard(settings: Settings) -> InlineKeyboardMarkup:
+    username = settings.admin_username
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username):
+        username = "anklesy"
+    builder = InlineKeyboardBuilder()
+    builder.button(text="✉️ Оформить заказ", url=f"https://t.me/{username}")
     return builder.as_markup()
 
 

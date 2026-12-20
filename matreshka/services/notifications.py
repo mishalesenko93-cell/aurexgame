@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from aiogram import Bot
+from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,7 +29,7 @@ async def notify_admins(
 ) -> None:
     for telegram_id in await admin_ids(session, settings):
         try:
-            await bot.send_message(telegram_id, text, parse_mode=None)
+            await bot.send_message(telegram_id, text, parse_mode=ParseMode.HTML)
         except TelegramForbiddenError:
             logger.info("Admin notifications unavailable for Telegram ID %s", telegram_id)
         except TelegramAPIError:
@@ -36,12 +37,25 @@ async def notify_admins(
         await asyncio.sleep(0.05)
 
 
-async def broadcast_to_users(bot: Bot, session: AsyncSession, text: str) -> tuple[int, int]:
+async def broadcast_to_users(
+    bot: Bot,
+    session: AsyncSession,
+    text: str,
+    photo_file_id: str | None = None,
+) -> tuple[int, int]:
     user_ids = list(await session.scalars(select(User.telegram_id)))
     sent = failed = 0
     for telegram_id in user_ids:
         try:
-            await bot.send_message(telegram_id, text)
+            if photo_file_id:
+                await bot.send_photo(
+                    telegram_id,
+                    photo_file_id,
+                    caption=text or None,
+                    parse_mode=None,
+                )
+            else:
+                await bot.send_message(telegram_id, text, parse_mode=None)
             sent += 1
         except TelegramAPIError:
             failed += 1

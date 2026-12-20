@@ -52,6 +52,7 @@ class Order(Base):
     game_server: Mapped[str] = mapped_column(String(80))
     amount: Mapped[Decimal] = mapped_column(Numeric(20, 2))
     price: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
+    star_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
     telegram_username: Mapped[str] = mapped_column(String(64), default="")
     comment: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
