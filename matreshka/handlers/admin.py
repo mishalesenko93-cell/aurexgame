@@ -90,7 +90,7 @@ async def _send_order_details(
             await callback.answer("Заказ не найден", show_alert=True)
             return
         require_proof = (await get_setting(session, "require_proof", "true")) == "true"
-        text = order_text(order, include_client=True)
+        text = order_text(order)
         history = list(
             await session.scalars(
                 select(OrderHistory)
@@ -529,7 +529,7 @@ async def new_order_kind(
     await state.set_state(AdminOrderCreation.client_id)
     await callback.answer()
     await callback.message.answer(
-        "Введите @username клиента (или Telegram ID).\n"
+        "Введите @username клиента.\n"
         "Для поиска по username пользователь должен хотя бы раз запустить бота командой /start.\n"
         "/cancel — отмена."
     )
@@ -547,31 +547,21 @@ async def create_order_client(
         await message.answer("⛔ Доступ только для администрации.")
         return
     value = (message.text or "").strip()
-    if value.startswith("@") or not value.isdecimal():
-        try:
-            async with session_factory() as session:
-                client = await find_user_by_username(session, value)
-        except ValueError as exc:
-            await message.answer(str(exc))
-            return
-        client_id = client.telegram_id
-        username = client.username or value.lstrip("@")
-        display_name = client.full_name
-    else:
-        client_id = int(value)
-        if client_id <= 0:
-            await message.answer("Введите @username или положительный Telegram ID.")
-            return
+    try:
         async with session_factory() as session:
-            client = await session.get(User, client_id)
-            username = client.username if client and client.username else ""
-            display_name = client.full_name if client else ""
+            client = await find_user_by_username(session, value)
+    except ValueError as exc:
+        await message.answer(str(exc))
+        return
+    client_id = client.telegram_id
+    username = client.username or value.lstrip("@")
+    display_name = client.full_name
     await state.update_data(
         client_id=client_id,
         telegram_username=username,
     )
     await state.set_state(AdminOrderCreation.server)
-    client_label = f"@{escape(username)}" if username else f"<code>{client_id}</code>"
+    client_label = f"@{escape(username)}"
     if display_name:
         client_label += f" · {escape(display_name)}"
     await message.answer(
@@ -671,7 +661,7 @@ async def create_order_comment(
             delivery = "Клиенту отправлено уведомление."
         except TelegramAPIError:
             delivery = "Клиент ещё не запускал бота, уведомление не доставлено."
-    await message.answer(f"✅ Заказ создан.\n{order_text(order, include_client=True)}\n\n{delivery}")
+    await message.answer(f"✅ Заказ создан.\n{order_text(order)}\n\n{delivery}")
 
 
 @router.callback_query(F.data == "a:stats")
@@ -708,12 +698,26 @@ async def list_admins(
         await callback.answer("Только владелец может управлять администраторами", show_alert=True)
         return
     async with session_factory() as session:
-        ids = sorted(set(await session.scalars(select(Admin.telegram_id))))
+        admin_rows = list(
+            await session.execute(
+                select(Admin.telegram_id, User.username)
+                .outerjoin(User, User.telegram_id == Admin.telegram_id)
+                .order_by(Admin.telegram_id)
+            )
+        )
+    admins = [(telegram_id, username) for telegram_id, username in admin_rows]
     text = "👥 <b>Администраторы</b>\n"
-    text += f"Владелец: <code>{settings.owner_id}</code>\n"
-    text += "\n".join(f"• <code>{telegram_id}</code>" for telegram_id in ids) if ids else "Дополнительных администраторов нет."
+    text += "Владелец бота\n"
+    text += (
+        "\n".join(
+            f"• @{escape(username)}" if username else "• username не указан"
+            for _, username in admins
+        )
+        if admins
+        else "Дополнительных администраторов нет."
+    )
     await callback.answer()
-    await callback.message.answer(text, reply_markup=owner_admin_list(ids))
+    await callback.message.answer(text, reply_markup=owner_admin_list(admins))
 
 
 @router.callback_query(F.data == "a:admin:add")
@@ -729,7 +733,7 @@ async def add_admin_start(
     await state.set_state(AdminAdd.telegram_id)
     await callback.answer()
     await callback.message.answer(
-        "Введите @username нового администратора (или Telegram ID).\n"
+        "Введите @username нового администратора.\n"
         "По username можно добавить только пользователя, который уже запускал бота.\n"
         "/cancel — отмена."
     )
@@ -747,20 +751,16 @@ async def add_admin_save(
         await message.answer("⛔ Только владелец может управлять администраторами.")
         return
     value = (message.text or "").strip()
-    if value.startswith("@") or not value.isdecimal():
-        try:
-            async with session_factory() as session:
-                telegram_id = (await find_user_by_username(session, value)).telegram_id
-        except ValueError as exc:
-            await message.answer(str(exc))
-            return
-    else:
-        telegram_id = int(value)
-        if telegram_id <= 0:
-            await message.answer("Введите @username или положительный Telegram ID.")
-            return
+    try:
+        async with session_factory() as session:
+            user = await find_user_by_username(session, value)
+    except ValueError as exc:
+        await message.answer(str(exc))
+        return
+    telegram_id = user.telegram_id
+    username = user.username or value.lstrip("@")
     if telegram_id == settings.owner_id:
-        await message.answer("OWNER_ID уже имеет полный доступ и не добавляется в список администраторов.")
+        await message.answer("Этот username уже принадлежит владельцу бота.")
         return
     async with session_factory() as session:
         if await session.get(Admin, telegram_id):
@@ -769,7 +769,7 @@ async def add_admin_save(
         session.add(Admin(telegram_id=telegram_id, added_by=settings.owner_id))
         await session.commit()
     await state.clear()
-    await message.answer(f"✅ Администратор <code>{telegram_id}</code> добавлен.")
+    await message.answer(f"✅ Администратор @{escape(username)} добавлен.")
     try:
         await message.bot.send_message(telegram_id, "Вам выданы права администратора MATRESHKA VIRTIKI.")
     except TelegramAPIError:
@@ -779,6 +779,7 @@ async def add_admin_save(
 @router.callback_query(F.data.startswith("a:admin:remove:"))
 async def confirm_admin_remove(
     callback: CallbackQuery,
+    session_factory: async_sessionmaker,
     settings: Settings,
 ) -> None:
     if not await _owner_allowed(callback.from_user.id, settings):
@@ -787,14 +788,22 @@ async def confirm_admin_remove(
     try:
         telegram_id = int(callback.data.rsplit(":", 1)[1])
     except ValueError:
-        await callback.answer("Некорректный Telegram ID", show_alert=True)
+        await callback.answer("Некорректная запись администратора", show_alert=True)
         return
     if telegram_id == settings.owner_id:
-        await callback.answer("OWNER_ID нельзя удалить", show_alert=True)
+        await callback.answer("Владельца бота нельзя удалить", show_alert=True)
+        return
+    async with session_factory() as session:
+        admin = await session.get(Admin, telegram_id)
+        user = await session.get(User, telegram_id)
+        username = user.username if user and user.username else None
+    if admin is None:
+        await callback.answer("Администратор не найден", show_alert=True)
         return
     await callback.answer()
+    display_name = f"@{escape(username)}" if username else "пользователя без username"
     await callback.message.answer(
-        f"Удалить права администратора у <code>{telegram_id}</code>?",
+        f"Удалить права у {display_name}?",
         reply_markup=confirm_remove_admin(telegram_id),
     )
 
@@ -811,18 +820,21 @@ async def remove_admin(
     try:
         telegram_id = int(callback.data.rsplit(":", 1)[1])
     except ValueError:
-        await callback.answer("Некорректный Telegram ID", show_alert=True)
+        await callback.answer("Некорректная запись администратора", show_alert=True)
         return
     if telegram_id == settings.owner_id:
-        await callback.answer("OWNER_ID нельзя удалить", show_alert=True)
+        await callback.answer("Владельца бота нельзя удалить", show_alert=True)
         return
     async with session_factory() as session:
         admin = await session.get(Admin, telegram_id)
+        user = await session.get(User, telegram_id)
+        username = user.username if user and user.username else None
         if admin:
             await session.delete(admin)
             await session.commit()
     await callback.answer("Права удалены")
-    await callback.message.answer(f"Права администратора у <code>{telegram_id}</code> сняты.")
+    display_name = f"@{escape(username)}" if username else "пользователя без username"
+    await callback.message.answer(f"Права администратора у {display_name} сняты.")
 
 
 @router.callback_query(F.data == "a:settings")

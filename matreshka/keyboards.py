@@ -116,10 +116,11 @@ def user_orders_keyboard(orders: list[Order]) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def owner_admin_list(admin_ids: list[int]) -> InlineKeyboardMarkup:
+def owner_admin_list(admins: list[tuple[int, str | None]]) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    for telegram_id in admin_ids:
-        builder.button(text=f"🗑 Удалить {telegram_id}", callback_data=f"a:admin:remove:{telegram_id}")
+    for telegram_id, username in admins:
+        label = f"@{username}" if username else "админа без username"
+        builder.button(text=f"🗑 Удалить {label}", callback_data=f"a:admin:remove:{telegram_id}")
     builder.button(text="➕ Добавить администратора", callback_data="a:admin:add")
     builder.button(text="⬅️ В панель", callback_data="a:panel")
     builder.adjust(1)

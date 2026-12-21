@@ -19,7 +19,7 @@ from config import Settings
 from database import build_session_factory, initialize_database
 from main import _backup_loop
 from models import Admin, Order, OrderHistory, User
-from keyboards import order_actions, order_contact_keyboard
+from keyboards import order_actions, order_contact_keyboard, owner_admin_list
 from handlers.user import _username
 from services.notifications import broadcast_to_users, notify_admins
 from services.orders import (
@@ -32,6 +32,7 @@ from services.orders import (
     parse_positive_decimal,
     parse_server_number,
     statistics,
+    upsert_user,
 )
 from services.pricing import (
     MINIMUM_ORDER_AMOUNT,
@@ -128,6 +129,31 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
             await session.commit()
             with self.assertRaisesRegex(ValueError, "несколько профилей"):
                 await find_user_by_username(session, "@old_handle")
+
+    async def test_user_lookup_does_not_accept_a_numeric_id_or_malformed_handle(self):
+        async with self.factory() as session:
+            for value in ("123456", "@@valid_name", "bad!name"):
+                with self.subTest(value=value):
+                    with self.assertRaisesRegex(ValueError, "username"):
+                        await find_user_by_username(session, value)
+
+    async def test_starting_with_a_reused_username_clears_the_stale_profile(self):
+        async with self.factory() as session:
+            session.add(User(telegram_id=317, username="reused_name", full_name="Old"))
+            await session.commit()
+            await upsert_user(session, 318, "reused_name", "New")
+            old_user = await session.get(User, 317)
+            resolved = await find_user_by_username(session, "@reused_name")
+
+        self.assertIsNone(old_user.username)
+        self.assertEqual(resolved.telegram_id, 318)
+
+    async def test_admin_removal_keyboard_shows_username_not_telegram_id(self):
+        markup = owner_admin_list([(123456789, "staff_user")])
+        button = markup.inline_keyboard[0][0]
+
+        self.assertEqual(button.text, "🗑 Удалить @staff_user")
+        self.assertEqual(button.callback_data, "a:admin:remove:123456789")
 
     async def test_order_cannot_complete_without_required_proof(self):
         async with self.factory() as session:
@@ -463,6 +489,8 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Сервер:</b> 5", details)
         self.assertIn("Количество:</b> 2.500.000", details)
         self.assertIn("Стоимость:</b> Не рассчитана", details)
+        self.assertIn("Telegram:</b> @buyer_user", details)
+        self.assertNotIn("Telegram ID", details)
         self.assertIn("Комментарий:</b> &lt;b&gt;/B&lt;/b&gt;", details)
 
 

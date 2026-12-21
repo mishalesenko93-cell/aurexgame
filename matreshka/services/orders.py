@@ -107,6 +107,15 @@ async def upsert_user(
     username: str | None = None,
     full_name: str = "",
 ) -> User:
+    if username is not None:
+        stale_matches = await session.scalars(
+            select(User).where(
+                func.lower(User.username) == username.lower(),
+                User.telegram_id != telegram_id,
+            )
+        )
+        for stale_user in stale_matches:
+            stale_user.username = None
     user = await session.get(User, telegram_id)
     if user is None:
         user = User(
@@ -116,8 +125,7 @@ async def upsert_user(
         )
         session.add(user)
     else:
-        if username is not None:
-            user.username = username
+        user.username = username
         if full_name:
             user.full_name = full_name[:128]
         user.last_seen_at = utcnow()
@@ -126,8 +134,9 @@ async def upsert_user(
 
 
 async def find_user_by_username(session: AsyncSession, value: str) -> User:
-    username = value.strip().lstrip("@")
-    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+    value = value.strip()
+    username = value[1:] if value.startswith("@") else value
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", username):
         raise ValueError("Введите Telegram username в формате @username.")
     matches = list(
         await session.scalars(
@@ -142,7 +151,7 @@ async def find_user_by_username(session: AsyncSession, value: str) -> User:
         )
     if len(matches) > 1:
         raise ValueError(
-            f"Для @{username} найдено несколько профилей. Уточните Telegram ID."
+            f"Для @{username} найдено несколько профилей. Попросите нужного человека отправить /start боту и повторите."
         )
     return matches[0]
 
@@ -295,7 +304,7 @@ async def get_order_by_public_id(session: AsyncSession, public_id: str) -> Order
     return await session.scalar(select(Order).where(Order.public_id == public_id))
 
 
-def order_text(order: Order, *, include_client: bool = False) -> str:
+def order_text(order: Order) -> str:
     kind = KINDS.get(order.kind, order.kind)
     status = STATUSES.get(order.status, order.status)
     amount = _format_decimal(order.amount)
@@ -315,8 +324,6 @@ def order_text(order: Order, *, include_client: bool = False) -> str:
     ]
     if order.telegram_username:
         lines.append(f"👤 <b>Telegram:</b> @{escape(order.telegram_username)}")
-    if include_client:
-        lines.append(f"🆔 <b>Telegram ID:</b> <code>{order.client_id}</code>")
     if order.comment:
         lines.append(f"💬 <b>Комментарий:</b> {escape(order.comment)}")
     return "\n".join(lines)
