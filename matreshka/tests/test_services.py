@@ -20,9 +20,11 @@ from database import build_session_factory, initialize_database
 from main import _backup_loop
 from models import Admin, Order, OrderHistory, User
 from keyboards import (
+    START_TEXT,
     admin_menu,
     broadcast_target_keyboard,
     confirm_broadcast,
+    main_menu,
     order_actions,
     order_contact_keyboard,
     owner_admin_list,
@@ -175,6 +177,16 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("a:admins", callbacks)
         self.assertIn("a:broadcast", callbacks)
         self.assertIn("a:settings", callbacks)
+
+    async def test_main_menu_has_button_to_reopen_start_screen(self):
+        markup = main_menu(self.settings)
+        button_texts = {
+            button.text
+            for row in markup.keyboard
+            for button in row
+        }
+
+        self.assertIn(START_TEXT, button_texts)
 
     async def test_order_cannot_complete_without_required_proof(self):
         async with self.factory() as session:

@@ -7,13 +7,14 @@ from aiogram.types import Message
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from config import Settings
-from keyboards import ADMIN_TEXT, channel_keyboard, main_menu
+from keyboards import ADMIN_TEXT, START_TEXT, channel_keyboard, main_menu
 from services.orders import is_admin, upsert_user
 
 router = Router(name="common")
 
 
 @router.message(CommandStart())
+@router.message(F.text == START_TEXT)
 async def start(
     message: Message,
     state: FSMContext,

@@ -13,6 +13,7 @@ MY_ORDERS_TEXT = "📦 Мои заказы"
 CONTACT_TEXT = "📞 Связаться с администрацией"
 PRICE_LIST_TEXT = "💸 Прайс-лист"
 ADMIN_TEXT = "🛠 Админ-панель"
+START_TEXT = "🏠 /start"
 
 
 def main_menu(settings: Settings, is_admin: bool = False) -> ReplyKeyboardMarkup:
@@ -21,6 +22,7 @@ def main_menu(settings: Settings, is_admin: bool = False) -> ReplyKeyboardMarkup
     builder.row(KeyboardButton(text=PRICE_LIST_TEXT))
     builder.row(KeyboardButton(text=MY_ORDERS_TEXT))
     builder.row(KeyboardButton(text=CONTACT_TEXT))
+    builder.row(KeyboardButton(text=START_TEXT))
     if is_admin:
         builder.row(KeyboardButton(text=ADMIN_TEXT))
     return builder.as_markup(resize_keyboard=True, input_field_placeholder="Выберите действие")
