@@ -42,8 +42,13 @@ async def broadcast_to_users(
     session: AsyncSession,
     text: str,
     photo_file_id: str | None = None,
+    recipient_ids: list[int] | None = None,
 ) -> tuple[int, int]:
-    user_ids = list(await session.scalars(select(User.telegram_id)))
+    user_ids = (
+        list(dict.fromkeys(recipient_ids))
+        if recipient_ids is not None
+        else list(await session.scalars(select(User.telegram_id)))
+    )
     sent = failed = 0
     for telegram_id in user_ids:
         try:

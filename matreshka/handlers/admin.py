@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from config import Settings
 from keyboards import (
     admin_menu,
+    broadcast_target_keyboard,
     confirm_broadcast,
     confirm_remove_admin,
     order_actions,
@@ -885,10 +886,75 @@ async def broadcast_start(
         await callback.answer("Рассылка доступна только владельцу", show_alert=True)
         return
     await state.clear()
+    await state.set_state(Broadcast.recipient)
+    await callback.answer()
+    await callback.message.answer(
+        "Кому отправить сообщение?",
+        reply_markup=broadcast_target_keyboard(),
+    )
+
+
+@router.callback_query(F.data == "a:broadcast:target:all")
+async def broadcast_target_all(
+    callback: CallbackQuery,
+    state: FSMContext,
+    settings: Settings,
+) -> None:
+    if not await _owner_allowed(callback.from_user.id, settings):
+        await callback.answer("Рассылка доступна только владельцу", show_alert=True)
+        return
+    await state.update_data(broadcast_recipient_type="all", broadcast_recipient_id=None)
     await state.set_state(Broadcast.message)
     await callback.answer()
     await callback.message.answer(
-        "Отправьте текст или фотографию с подписью для рассылки.\n/cancel — отмена."
+        "Отправьте текст или фотографию с подписью для рассылки всем.\n/cancel — отмена."
+    )
+
+
+@router.callback_query(F.data == "a:broadcast:target:user")
+async def broadcast_target_user(
+    callback: CallbackQuery,
+    state: FSMContext,
+    settings: Settings,
+) -> None:
+    if not await _owner_allowed(callback.from_user.id, settings):
+        await callback.answer("Рассылка доступна только владельцу", show_alert=True)
+        return
+    await state.set_state(Broadcast.username)
+    await callback.answer()
+    await callback.message.answer(
+        "Введите @username получателя. Пользователь должен хотя бы раз запустить бота командой /start.\n"
+        "/cancel — отмена."
+    )
+
+
+@router.message(Broadcast.username)
+async def broadcast_recipient_username(
+    message: Message,
+    state: FSMContext,
+    session_factory: async_sessionmaker,
+    settings: Settings,
+) -> None:
+    if not await _owner_allowed(message.from_user.id, settings):
+        await state.clear()
+        await message.answer("⛔ Рассылка доступна только владельцу.")
+        return
+    try:
+        async with session_factory() as session:
+            recipient = await find_user_by_username(session, message.text or "")
+    except ValueError as exc:
+        await message.answer(str(exc))
+        return
+    username = recipient.username or (message.text or "").strip().lstrip("@")
+    await state.update_data(
+        broadcast_recipient_type="user",
+        broadcast_recipient_id=recipient.telegram_id,
+        broadcast_recipient_username=username,
+    )
+    await state.set_state(Broadcast.message)
+    await message.answer(
+        f"Получатель: @{escape(username)}. Теперь отправьте текст или фотографию с подписью.\n"
+        "/cancel — отмена."
     )
 
 
@@ -913,22 +979,34 @@ async def broadcast_preview(
     if not photo_file_id and len(text) > 4000:
         await message.answer("Текст рассылки должен быть не длиннее 4000 символов.")
         return
+    data = await state.get_data()
+    recipient_type = data.get("broadcast_recipient_type")
+    if recipient_type == "all":
+        recipient_label = "всем"
+        preview_recipient = "👥 Получатели: все пользователи бота"
+    elif recipient_type == "user" and isinstance(data.get("broadcast_recipient_id"), int):
+        recipient_label = f"@{data.get('broadcast_recipient_username', '')}"
+        preview_recipient = f"👤 Получатель: {escape(recipient_label)}"
+    else:
+        await state.clear()
+        await message.answer("Сначала выберите получателя рассылки командой /admin.")
+        return
     await state.update_data(broadcast_text=text, broadcast_photo_id=photo_file_id)
     if photo_file_id:
         caption = (
-            f"👁 <b>Предпросмотр рассылки</b>\n\n{escape(text)}"
+            f"👁 <b>Предпросмотр рассылки</b>\n{preview_recipient}\n\n{escape(text)}"
             if text
-            else "👁 <b>Предпросмотр рассылки</b>"
+            else f"👁 <b>Предпросмотр рассылки</b>\n{preview_recipient}"
         )
         await message.answer_photo(
             photo_file_id,
             caption=caption,
-            reply_markup=confirm_broadcast(),
+            reply_markup=confirm_broadcast(recipient_label),
         )
     else:
         await message.answer(
-            f"<b>Предпросмотр рассылки</b>\n\n{escape(text)}\n\nОтправить всем пользователям?",
-            reply_markup=confirm_broadcast(),
+            f"<b>Предпросмотр рассылки</b>\n{preview_recipient}\n\n{escape(text)}",
+            reply_markup=confirm_broadcast(recipient_label),
         )
 
 
@@ -959,8 +1037,20 @@ async def broadcast_send(
     data = await state.get_data()
     text = data.get("broadcast_text")
     photo_file_id = data.get("broadcast_photo_id")
+    recipient_type = data.get("broadcast_recipient_type")
     if not text and not photo_file_id:
         await callback.answer("Сообщение для рассылки не найдено", show_alert=True)
+        return
+    if recipient_type == "user":
+        recipient_id = data.get("broadcast_recipient_id")
+        if not isinstance(recipient_id, int):
+            await callback.answer("Получатель не найден, начните рассылку заново", show_alert=True)
+            return
+        recipient_ids = [recipient_id]
+    elif recipient_type == "all":
+        recipient_ids = None
+    else:
+        await callback.answer("Сначала выберите получателей", show_alert=True)
         return
     await state.clear()
     await callback.answer("Рассылка запущена")
@@ -970,5 +1060,6 @@ async def broadcast_send(
             session,
             text or "",
             photo_file_id=photo_file_id,
+            recipient_ids=recipient_ids,
         )
     await callback.message.answer(f"Рассылка завершена. Доставлено: {sent}; не доставлено: {failed}.")

@@ -35,4 +35,6 @@ class AdminAdd(StatesGroup):
 
 
 class Broadcast(StatesGroup):
+    recipient = State()
+    username = State()
     message = State()

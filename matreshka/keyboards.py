@@ -135,9 +135,18 @@ def confirm_remove_admin(telegram_id: int) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def confirm_broadcast() -> InlineKeyboardMarkup:
+def broadcast_target_keyboard() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.button(text="📢 Отправить всем", callback_data="a:broadcast:send")
+    builder.button(text="👥 Всем пользователям", callback_data="a:broadcast:target:all")
+    builder.button(text="👤 Одному по username", callback_data="a:broadcast:target:user")
+    builder.button(text="Отмена", callback_data="a:broadcast:cancel")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def confirm_broadcast(recipient_label: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text=f"📢 Отправить: {recipient_label}", callback_data="a:broadcast:send")
     builder.button(text="Отмена", callback_data="a:broadcast:cancel")
     builder.adjust(1)
     return builder.as_markup()

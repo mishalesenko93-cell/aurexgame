@@ -19,7 +19,14 @@ from config import Settings
 from database import build_session_factory, initialize_database
 from main import _backup_loop
 from models import Admin, Order, OrderHistory, User
-from keyboards import admin_menu, order_actions, order_contact_keyboard, owner_admin_list
+from keyboards import (
+    admin_menu,
+    broadcast_target_keyboard,
+    confirm_broadcast,
+    order_actions,
+    order_contact_keyboard,
+    owner_admin_list,
+)
 from handlers.user import _username
 from services.notifications import broadcast_to_users, notify_admins
 from services.orders import (
@@ -388,6 +395,41 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
             caption="Новость",
             parse_mode=None,
         )
+
+    async def test_broadcast_can_target_one_user_without_sending_to_others(self):
+        async with self.factory() as session:
+            session.add_all(
+                [
+                    User(telegram_id=231, username="first_user", full_name="First"),
+                    User(telegram_id=232, username="second_user", full_name="Second"),
+                ]
+            )
+            await session.commit()
+            bot = AsyncMock()
+            sent, failed = await broadcast_to_users(
+                bot,
+                session,
+                "Только одному",
+                recipient_ids=[231, 231],
+            )
+
+        self.assertEqual((sent, failed), (1, 0))
+        bot.send_message.assert_awaited_once_with(231, "Только одному", parse_mode=None)
+
+    def test_broadcast_target_and_confirmation_keyboards_are_explicit(self):
+        target_markup = broadcast_target_keyboard()
+        target_callbacks = {
+            button.callback_data
+            for row in target_markup.inline_keyboard
+            for button in row
+        }
+        confirmation = confirm_broadcast("@first_user").inline_keyboard[0][0]
+
+        self.assertIn("a:broadcast:target:all", target_callbacks)
+        self.assertIn("a:broadcast:target:user", target_callbacks)
+        self.assertIn("a:broadcast:cancel", target_callbacks)
+        self.assertEqual(confirmation.callback_data, "a:broadcast:send")
+        self.assertIn("@first_user", confirmation.text)
 
     async def test_admin_order_notification_parses_html_formatting(self):
         async with self.factory() as session:
