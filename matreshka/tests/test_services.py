@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import Settings
 from database import build_session_factory, initialize_database
-from main import _backup_loop
+from main import BOT_COMMANDS, _backup_loop
 from models import Admin, Order, OrderHistory, User
 from keyboards import (
     START_TEXT,
@@ -53,6 +53,12 @@ from services.gist_backup import GistJsonBackup, create_sqlite_snapshot
 
 
 class BackupStartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_command_is_available_in_telegram_command_menu(self):
+        commands = {command.command for command in BOT_COMMANDS}
+
+        self.assertIn("start", commands)
+        self.assertIn("admin", commands)
+
     async def test_backup_loop_saves_immediately_on_startup(self):
         first_save_started = asyncio.Event()
 

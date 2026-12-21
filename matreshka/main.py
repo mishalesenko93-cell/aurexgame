@@ -23,6 +23,10 @@ from models import Admin, Setting
 from services.gist_backup import GistJsonBackup
 
 logger = logging.getLogger(__name__)
+BOT_COMMANDS = [
+    BotCommand(command="start", description="Открыть главное меню"),
+    BotCommand(command="admin", description="Открыть админ-панель"),
+]
 
 
 async def seed_bootstrap_admins(session_factory, settings: Settings) -> None:
@@ -137,9 +141,7 @@ async def run() -> None:
     try:
         await initialize_database(session_factory, settings)
         await seed_bootstrap_admins(session_factory, settings)
-        await bot.set_my_commands(
-            [BotCommand(command="admin", description="Открыть админ-панель")]
-        )
+        await bot.set_my_commands(BOT_COMMANDS)
         if backup:
             backup_task = asyncio.create_task(
                 _backup_loop(backup, settings.database_url)
