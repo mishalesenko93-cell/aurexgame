@@ -6,6 +6,7 @@ from html import escape
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     CallbackQuery,
@@ -113,7 +114,7 @@ async def _send_order_details(
     await callback.message.answer(text, reply_markup=keyboard)
 
 
-@router.message(F.text == "/admin")
+@router.message(Command("admin"))
 async def admin_command(
     message: Message,
     session_factory: async_sessionmaker,

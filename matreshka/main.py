@@ -11,7 +11,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Update
+from aiogram.types import BotCommand, Update
 from pydantic import ValidationError
 
 from config import Settings
@@ -137,6 +137,9 @@ async def run() -> None:
     try:
         await initialize_database(session_factory, settings)
         await seed_bootstrap_admins(session_factory, settings)
+        await bot.set_my_commands(
+            [BotCommand(command="admin", description="Открыть админ-панель")]
+        )
         if backup:
             backup_task = asyncio.create_task(
                 _backup_loop(backup, settings.database_url)

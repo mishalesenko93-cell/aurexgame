@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+DEFAULT_OWNER_ID = 1269737304
 
 
 def _integer(value: str | None, name: str) -> int:
@@ -41,7 +42,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        owner_id = _integer(os.getenv("OWNER_ID"), "OWNER_ID")
+        owner_id = _integer(os.getenv("OWNER_ID", str(DEFAULT_OWNER_ID)), "OWNER_ID")
         try:
             port = int(os.getenv("PORT", "10000"))
         except ValueError as exc:

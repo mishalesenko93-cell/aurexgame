@@ -19,7 +19,7 @@ from config import Settings
 from database import build_session_factory, initialize_database
 from main import _backup_loop
 from models import Admin, Order, OrderHistory, User
-from keyboards import order_actions, order_contact_keyboard, owner_admin_list
+from keyboards import admin_menu, order_actions, order_contact_keyboard, owner_admin_list
 from handlers.user import _username
 from services.notifications import broadcast_to_users, notify_admins
 from services.orders import (
@@ -154,6 +154,20 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(button.text, "🗑 Удалить @staff_user")
         self.assertEqual(button.callback_data, "a:admin:remove:123456789")
+
+    async def test_owner_admin_panel_includes_owner_controls(self):
+        markup = admin_menu(is_owner=True)
+        callbacks = {
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+        }
+
+        self.assertIn("a:orders:0", callbacks)
+        self.assertIn("a:new", callbacks)
+        self.assertIn("a:admins", callbacks)
+        self.assertIn("a:broadcast", callbacks)
+        self.assertIn("a:settings", callbacks)
 
     async def test_order_cannot_complete_without_required_proof(self):
         async with self.factory() as session:
