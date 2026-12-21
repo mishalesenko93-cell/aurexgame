@@ -11,7 +11,12 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, Update
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeDefault,
+    Update,
+)
 from pydantic import ValidationError
 
 from config import Settings
@@ -27,6 +32,11 @@ BOT_COMMANDS = [
     BotCommand(command="start", description="Открыть главное меню"),
     BotCommand(command="admin", description="Открыть админ-панель"),
 ]
+
+
+async def configure_bot_commands(bot: Bot) -> None:
+    for scope in (BotCommandScopeDefault(), BotCommandScopeAllPrivateChats()):
+        await bot.set_my_commands(BOT_COMMANDS, scope=scope)
 
 
 async def seed_bootstrap_admins(session_factory, settings: Settings) -> None:
@@ -141,7 +151,7 @@ async def run() -> None:
     try:
         await initialize_database(session_factory, settings)
         await seed_bootstrap_admins(session_factory, settings)
-        await bot.set_my_commands(BOT_COMMANDS)
+        await configure_bot_commands(bot)
         if backup:
             backup_task = asyncio.create_task(
                 _backup_loop(backup, settings.database_url)

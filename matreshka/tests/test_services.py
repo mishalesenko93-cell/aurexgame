@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import Settings
 from database import build_session_factory, initialize_database
-from main import BOT_COMMANDS, _backup_loop
+from main import BOT_COMMANDS, _backup_loop, configure_bot_commands
 from models import Admin, Order, OrderHistory, User
 from keyboards import (
     START_TEXT,
@@ -58,6 +58,17 @@ class BackupStartupTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("start", commands)
         self.assertIn("admin", commands)
+
+    async def test_commands_are_published_to_default_and_private_chat_scopes(self):
+        bot = AsyncMock()
+        await configure_bot_commands(bot)
+
+        calls = bot.set_my_commands.await_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(
+            {call.kwargs["scope"].type for call in calls},
+            {"default", "all_private_chats"},
+        )
 
     async def test_backup_loop_saves_immediately_on_startup(self):
         first_save_started = asyncio.Event()
