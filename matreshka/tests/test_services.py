@@ -26,6 +26,7 @@ from services.orders import (
     attach_proof,
     change_order_status,
     create_order,
+    find_user_by_username,
     is_admin,
     order_text,
     parse_positive_decimal,
@@ -100,6 +101,33 @@ class OrderServiceTests(unittest.IsolatedAsyncioTestCase):
                 await session.scalars(select(OrderHistory).order_by(OrderHistory.id))
             )
             self.assertEqual(len(history), 2)
+
+    async def test_user_lookup_accepts_username_with_or_without_at_sign(self):
+        async with self.factory() as session:
+            session.add(User(telegram_id=314, username="Example_User", full_name="Example"))
+            await session.commit()
+            by_handle = await find_user_by_username(session, "@example_user")
+            without_at = await find_user_by_username(session, "EXAMPLE_USER")
+
+        self.assertEqual(by_handle.telegram_id, 314)
+        self.assertEqual(without_at.telegram_id, 314)
+
+    async def test_user_lookup_requires_a_registered_bot_user(self):
+        async with self.factory() as session:
+            with self.assertRaisesRegex(ValueError, "должен сначала запустить бота"):
+                await find_user_by_username(session, "@unknown_user")
+
+    async def test_user_lookup_rejects_ambiguous_stale_usernames(self):
+        async with self.factory() as session:
+            session.add_all(
+                [
+                    User(telegram_id=315, username="old_handle", full_name="First"),
+                    User(telegram_id=316, username="old_handle", full_name="Second"),
+                ]
+            )
+            await session.commit()
+            with self.assertRaisesRegex(ValueError, "несколько профилей"):
+                await find_user_by_username(session, "@old_handle")
 
     async def test_order_cannot_complete_without_required_proof(self):
         async with self.factory() as session:

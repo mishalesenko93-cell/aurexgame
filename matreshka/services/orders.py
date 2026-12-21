@@ -125,6 +125,28 @@ async def upsert_user(
     return user
 
 
+async def find_user_by_username(session: AsyncSession, value: str) -> User:
+    username = value.strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+        raise ValueError("Введите Telegram username в формате @username.")
+    matches = list(
+        await session.scalars(
+            select(User)
+            .where(func.lower(User.username) == username.lower())
+            .limit(2)
+        )
+    )
+    if not matches:
+        raise ValueError(
+            f"Пользователь @{username} не найден. Он должен сначала запустить бота командой /start."
+        )
+    if len(matches) > 1:
+        raise ValueError(
+            f"Для @{username} найдено несколько профилей. Уточните Telegram ID."
+        )
+    return matches[0]
+
+
 async def is_admin(session: AsyncSession, telegram_id: int, owner_id: int) -> bool:
     if telegram_id == owner_id:
         return True

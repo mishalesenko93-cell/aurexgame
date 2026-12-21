@@ -34,6 +34,7 @@ from services.orders import (
     attach_proof,
     change_order_status,
     create_order,
+    find_user_by_username,
     get_setting,
     is_admin,
     order_text,
@@ -527,7 +528,11 @@ async def new_order_kind(
     await state.update_data(kind=kind, created_by=callback.from_user.id)
     await state.set_state(AdminOrderCreation.client_id)
     await callback.answer()
-    await callback.message.answer("Введите Telegram ID клиента.\n/cancel — отмена.")
+    await callback.message.answer(
+        "Введите @username клиента (или Telegram ID).\n"
+        "Для поиска по username пользователь должен хотя бы раз запустить бота командой /start.\n"
+        "/cancel — отмена."
+    )
 
 
 @router.message(AdminOrderCreation.client_id)
@@ -541,16 +546,37 @@ async def create_order_client(
         await state.clear()
         await message.answer("⛔ Доступ только для администрации.")
         return
-    try:
-        client_id = int((message.text or "").strip())
+    value = (message.text or "").strip()
+    if value.startswith("@") or not value.isdecimal():
+        try:
+            async with session_factory() as session:
+                client = await find_user_by_username(session, value)
+        except ValueError as exc:
+            await message.answer(str(exc))
+            return
+        client_id = client.telegram_id
+        username = client.username or value.lstrip("@")
+        display_name = client.full_name
+    else:
+        client_id = int(value)
         if client_id <= 0:
-            raise ValueError
-    except ValueError:
-        await message.answer("Введите положительный числовой Telegram ID.")
-        return
-    await state.update_data(client_id=client_id)
+            await message.answer("Введите @username или положительный Telegram ID.")
+            return
+        async with session_factory() as session:
+            client = await session.get(User, client_id)
+            username = client.username if client and client.username else ""
+            display_name = client.full_name if client else ""
+    await state.update_data(
+        client_id=client_id,
+        telegram_username=username,
+    )
     await state.set_state(AdminOrderCreation.server)
-    await message.answer("Введите номер сервера от 1 до 34.")
+    client_label = f"@{escape(username)}" if username else f"<code>{client_id}</code>"
+    if display_name:
+        client_label += f" · {escape(display_name)}"
+    await message.answer(
+        f"Клиент: {client_label}\nВведите номер сервера от 1 до 34."
+    )
 
 
 @router.message(AdminOrderCreation.server)
@@ -632,7 +658,7 @@ async def create_order_comment(
             amount=parse_positive_decimal(data["amount"], "Количество"),
             price=parse_positive_decimal(data["price"], "Стоимость"),
             star_price=parse_positive_decimal(data["star_price"], "Стоимость в звёздах"),
-            telegram_username="",
+            telegram_username=data.get("telegram_username", ""),
             comment=comment,
             created_by=message.from_user.id,
         )
@@ -702,7 +728,11 @@ async def add_admin_start(
     await state.clear()
     await state.set_state(AdminAdd.telegram_id)
     await callback.answer()
-    await callback.message.answer("Введите Telegram ID нового администратора.\n/cancel — отмена.")
+    await callback.message.answer(
+        "Введите @username нового администратора (или Telegram ID).\n"
+        "По username можно добавить только пользователя, который уже запускал бота.\n"
+        "/cancel — отмена."
+    )
 
 
 @router.message(AdminAdd.telegram_id)
@@ -716,13 +746,19 @@ async def add_admin_save(
         await state.clear()
         await message.answer("⛔ Только владелец может управлять администраторами.")
         return
-    try:
-        telegram_id = int((message.text or "").strip())
+    value = (message.text or "").strip()
+    if value.startswith("@") or not value.isdecimal():
+        try:
+            async with session_factory() as session:
+                telegram_id = (await find_user_by_username(session, value)).telegram_id
+        except ValueError as exc:
+            await message.answer(str(exc))
+            return
+    else:
+        telegram_id = int(value)
         if telegram_id <= 0:
-            raise ValueError
-    except ValueError:
-        await message.answer("Введите положительный числовой Telegram ID.")
-        return
+            await message.answer("Введите @username или положительный Telegram ID.")
+            return
     if telegram_id == settings.owner_id:
         await message.answer("OWNER_ID уже имеет полный доступ и не добавляется в список администраторов.")
         return
